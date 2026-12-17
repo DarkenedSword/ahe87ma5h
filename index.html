@@ -62,7 +62,7 @@
 <div id="hub">
   <div class="wrap">
     <h1>POCKET ARCADE</h1>
-    <div class="sub">Seven games for when you're bored</div>
+    <div class="sub">Nine games for when you're bored</div>
     <div id="cards"></div>
     <button id="mute">Sound: On</button>
     <button id="hap">Haptics: On</button>
@@ -2094,6 +2094,362 @@ const UB = (() => {
   };
 })();
 
+// ====================== GAME: Glow Grid (lights-out style puzzles) ======================
+const GG = (() => {
+  const PATS = [
+    { name: 'Plus', col: '#ffd45e', col2: '#ff9a3c', off: [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]] },
+    { name: 'X', col: '#7af0ff', col2: '#4a8cff', off: [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]] },
+    { name: 'Block', col: '#ff8ac4', col2: '#b05cff', off: [] }
+  ];
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) PATS[2].off.push([dx, dy]);
+  const SIZES = [3, 4, 5, 6, 7];
+  let N = parseInt(store.get('gg_size') || '5', 10), pat = parseInt(store.get('gg_pat') || '0', 10);
+  if (!SIZES.includes(N)) N = 5;
+  if (!(pat >= 0 && pat < PATS.length)) pat = 0;
+  let scr = 'menu', g = [], disp = [], pop = [], init = [], hist = [], opt = 0, hints = 0, hintCell = -1, hintT = 0;
+  let won = false, winT = 0, stars = 0, cell = 60, gx = 0, gy = 0, genMs = 0, held = -1, solvedN = parseInt(store.get('gg_solved') || '0', 10) || 0;
+  const bestKey = () => 'gg_b' + N + '_' + pat;
+
+  function effects(i) {
+    const x = i % N, y = (i / N) | 0, r = [];
+    for (const [dx, dy] of PATS[pat].off) { const a = x + dx, b = y + dy; if (a >= 0 && a < N && b >= 0 && b < N) r.push(b * N + a); }
+    return r;
+  }
+  function flip(i) { for (const j of effects(i)) { g[j] ^= 1; pop[j] = 1; } }
+
+  // Minimum set of presses that turns `grid` all-off (GF(2) elimination + enumerating the null space).
+  function solveMin(grid) {
+    const n = N * N, rows = [];
+    for (let i = 0; i < n; i++) { const a = new Uint8Array(n + 1); for (const j of effects(i)) a[j] = 1; a[n] = grid[i]; rows.push(a); }
+    const pivOf = new Array(n).fill(-1); let r = 0;
+    for (let c = 0; c < n && r < n; c++) {
+      let p = -1; for (let i = r; i < n; i++) if (rows[i][c]) { p = i; break; }
+      if (p < 0) continue;
+      [rows[r], rows[p]] = [rows[p], rows[r]];
+      for (let i = 0; i < n; i++) if (i !== r && rows[i][c]) { const A = rows[i], B = rows[r]; for (let k = 0; k <= n; k++) A[k] ^= B[k]; }
+      pivOf[c] = r; r++;
+    }
+    for (let i = r; i < n; i++) if (rows[i][n]) return null;
+    const freeCols = [], pivCols = [];
+    for (let c = 0; c < n; c++) (pivOf[c] < 0 ? freeCols : pivCols).push(c);
+    const k = Math.min(freeCols.length, 12);
+    const dep = pivCols.map(c => { const row = rows[pivOf[c]], L = []; for (let q = 0; q < k; q++) if (row[freeCols[q]]) L.push(q); return L; });
+    let bestW = 1e9, bestF = 0;
+    for (let f = 0; f < (1 << k); f++) {
+      let w = 0; for (let q = 0; q < k; q++) w += (f >> q) & 1;
+      for (let pi = 0; pi < pivCols.length && w < bestW; pi++) { let v = rows[pivOf[pivCols[pi]]][n]; for (const q of dep[pi]) v ^= (f >> q) & 1; w += v; }
+      if (w < bestW) { bestW = w; bestF = f; }
+    }
+    const out = [];
+    for (let q = 0; q < k; q++) if ((bestF >> q) & 1) out.push(freeCols[q]);
+    pivCols.forEach((c, pi) => { let v = rows[pivOf[c]][n]; for (const q of dep[pi]) v ^= (bestF >> q) & 1; if (v) out.push(c); });
+    return out;
+  }
+  function applyAll(list, grid) { const save = g; g = grid; for (const i of list) flip(i); g = save; }
+
+  function newGame() {
+    const t0 = performance.now(), n = N * N; let best = null;
+    const minOpt = Math.max(3, Math.round(N * 0.9));
+    for (let tries = 0; tries < 80; tries++) {
+      const grid = new Array(n).fill(0);
+      const c = irand(Math.ceil(n * 0.3), Math.ceil(n * 0.7));
+      applyAll(shuffle([...Array(n).keys()]).slice(0, c), grid);
+      if (grid.every(v => !v)) continue;
+      const sol = solveMin(grid); if (!sol) continue;
+      if (!best || sol.length > best.sol.length) best = { grid, sol };
+      if (sol.length >= minOpt) break;
+    }
+    if (!best) { const grid = new Array(n).fill(0); applyAll([0], grid); best = { grid, sol: solveMin(grid) || [0] }; }
+    g = best.grid.slice(); init = best.grid.slice(); opt = best.sol.length;
+    disp = g.map(v => v); pop = new Array(n).fill(0);
+    hist = []; hints = 0; hintCell = -1; won = false; winT = 0; stars = 0; held = -1; scr = 'play';
+    genMs = performance.now() - t0; layout();
+  }
+  function layout() {
+    const availH = H - topInset - botInset - 250 * S;
+    cell = Math.floor(Math.min((W - 24) / N, availH / N, 92 * S)); cell = Math.max(cell, 20);
+    gx = Math.round((W - N * cell) / 2); gy = Math.round(topInset + 96 * S + Math.max(0, (availH - N * cell) / 2));
+  }
+  function check() {
+    if (g.every(v => !v)) {
+      won = true; winT = 0; const m = hist.length;
+      stars = m <= opt ? 3 : m <= opt + Math.ceil(opt * 0.5) ? 2 : 1;
+      const k = bestKey(), prev = parseInt(store.get(k) || '0', 10);
+      if (!prev || m < prev) store.set(k, String(m));
+      solvedN++; store.set('gg_solved', String(solvedN));
+      haptic('win'); [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.25, 'triangle', 0.15, 0, i * 0.09));
+      for (let i = 0; i < 4; i++) fx.burst(W * (0.2 + 0.2 * i), gy + N * cell / 2, PATS[pat].col, 14, 220);
+    }
+  }
+  function press(i) {
+    if (won) return;
+    flip(i); hist.push(i); if (hintCell === i) hintCell = -1;
+    const lit = g.reduce((a, b) => a + b, 0);
+    haptic('select'); tone(300 + (N * N - lit) * 14, 0.09, 'sine', 0.11);
+    check();
+  }
+  function undo() { if (won || !hist.length) return; flip(hist.pop()); haptic('tick'); tone(240, 0.06, 'sine', 0.08); }
+  function restart() { g = init.slice(); hist = []; won = false; hintCell = -1; pop.fill(0); haptic('soft'); }
+  function hint() {
+    if (won) return; const sol = solveMin(g); if (!sol || !sol.length) return;
+    hintCell = sol[irand(0, sol.length - 1)]; hintT = 3; hints++; haptic('soft'); tone(880, 0.12, 'triangle', 0.1);
+  }
+  function cellAt(x, y) {
+    const c = Math.floor((x - gx) / cell), r = Math.floor((y - gy) / cell);
+    return (c >= 0 && c < N && r >= 0 && r < N) ? r * N + c : -1;
+  }
+
+  function update(dt) {
+    if (scr !== 'play') return;
+    layout();
+    for (let i = 0; i < disp.length; i++) { disp[i] += (g[i] - disp[i]) * Math.min(1, dt * 14); if (pop[i] > 0) pop[i] = Math.max(0, pop[i] - dt * 4); }
+    if (hintT > 0) { hintT -= dt; if (hintT <= 0) hintCell = -1; }
+    if (won) winT += dt;
+  }
+
+  function drawTile(i) {
+    const x = gx + (i % N) * cell, y = gy + ((i / N) | 0) * cell, pad = cell * 0.06, s = cell - pad * 2;
+    const a = disp[i], p = pop[i], P = PATS[pat];
+    const sc = 1 + Math.sin(p * Math.PI) * 0.08; const cxx = x + cell / 2, cyy = y + cell / 2;
+    ctx.save(); ctx.translate(cxx, cyy); ctx.scale(sc, sc); ctx.translate(-cxx, -cyy);
+    rr(x + pad, y + pad, s, s, cell * 0.2);
+    if (a > 0.02) {
+      const gr = ctx.createLinearGradient(x, y, x + cell, y + cell); gr.addColorStop(0, P.col); gr.addColorStop(1, P.col2);
+      ctx.shadowColor = P.col; ctx.shadowBlur = 16 * a; ctx.globalAlpha = 0.25 + 0.75 * a; ctx.fillStyle = gr; ctx.fill();
+      ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+      if (a > 0.5) { rr(x + pad + s * 0.12, y + pad + s * 0.1, s * 0.76, s * 0.3, cell * 0.12); ctx.fillStyle = 'rgba(255,255,255,0.22)'; ctx.fill(); }
+    } else { ctx.fillStyle = '#171a3a'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.stroke(); }
+    ctx.restore();
+  }
+  function drawIcon(x, y, size, k, active) {
+    const c = size / 3, off = PATS[k].off;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const on = off.some(o => o[0] === dx && o[1] === dy);
+      rr(x + (dx + 1) * c + 1.5, y + (dy + 1) * c + 1.5, c - 3, c - 3, 3);
+      ctx.fillStyle = on ? PATS[k].col : 'rgba(255,255,255,0.12)'; ctx.globalAlpha = on ? (active ? 1 : 0.7) : 1; ctx.fill(); ctx.globalAlpha = 1;
+    }
+  }
+
+  function drawMenu() {
+    bg('#0b0a24', '#1c1040');
+    text('GLOW GRID', W / 2, topInset + 80, 38 * S, '#ffffff');
+    text('Tap a tile to flip it and its neighbours.', W / 2, topInset + 80 + 36 * S, 14 * S, '#c4c9e8', 'center', '500');
+    text('Turn every light off.', W / 2, topInset + 80 + 56 * S, 14 * S, '#c4c9e8', 'center', '500');
+    let y = topInset + 190 * S;
+    text('BOARD SIZE', W / 2, y, 13 * S, '#9aa0c8', 'center', '600'); y += 22 * S;
+    const bw = Math.min(58 * S, (W - 40) / SIZES.length - 8), tot = SIZES.length * bw + (SIZES.length - 1) * 8; let x = (W - tot) / 2;
+    for (const n of SIZES) {
+      const on = n === N; btn(x, y, bw, 48 * S, n + '\u00D7' + n, () => { N = n; store.set('gg_size', String(N)); haptic('tick'); }, { size: 15 * S, fill: on ? PATS[pat].col + '55' : undefined, stroke: on ? PATS[pat].col : undefined });
+      x += bw + 8;
+    }
+    y += 84 * S;
+    text('FLIP PATTERN', W / 2, y, 13 * S, '#9aa0c8', 'center', '600'); y += 22 * S;
+    const pw = Math.min(100 * S, (W - 40) / 3 - 8), ptot = 3 * pw + 16; x = (W - ptot) / 2;
+    PATS.forEach((P, k) => {
+      const on = k === pat; btn(x, y, pw, 86 * S, '', () => { pat = k; store.set('gg_pat', String(pat)); haptic('tick'); }, { fill: on ? P.col + '33' : undefined, stroke: on ? P.col : undefined });
+      drawIcon(x + pw / 2 - 18 * S, y + 10 * S, 36 * S, k, on); text(P.name, x + pw / 2, y + 66 * S, 14 * S, on ? '#fff' : '#b9bfe0');
+      x += pw + 8;
+    });
+    y += 118 * S;
+    btn(W / 2 - 110 * S, y, 220 * S, 58 * S, 'PLAY', () => { haptic('select'); newGame(); }, { fill: PATS[pat].col + '44', stroke: PATS[pat].col, size: 24 * S, r: 18 });
+    y += 84 * S;
+    const b = store.get(bestKey());
+    text(b ? 'Fewest moves here: ' + b : 'No clear on this setup yet', W / 2, y, 15 * S, '#9aa0c8', 'center', '500');
+    text('Puzzles solved: ' + solvedN, W / 2, y + 24 * S, 14 * S, '#7c82ab', 'center', '500');
+  }
+
+  function draw() {
+    if (scr === 'menu') { drawMenu(); return; }
+    bg('#0b0a24', '#1c1040');
+    const P = PATS[pat];
+    text(N + '\u00D7' + N + ' \u00B7 ' + P.name, W / 2, topInset + 36, 22 * S, '#fff');
+    text('Moves ' + hist.length + '   \u2022   Best possible ' + opt, W / 2, topInset + 62 * S, 14 * S, '#b9bfe0', 'center', '600');
+    // board frame
+    rr(gx - 8, gy - 8, N * cell + 16, N * cell + 16, 18); ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fill();
+    for (let i = 0; i < N * N; i++) drawTile(i);
+    // finger preview: outline tiles that will flip
+    if (held >= 0 && !won) for (const j of effects(held)) { const x = gx + (j % N) * cell, y = gy + ((j / N) | 0) * cell; rr(x + 2, y + 2, cell - 4, cell - 4, cell * 0.22); ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.stroke(); }
+    if (hintCell >= 0) {
+      const x = gx + (hintCell % N) * cell, y = gy + ((hintCell / N) | 0) * cell, pul = 0.5 + 0.5 * Math.sin(performance.now() / 160);
+      rr(x + 1, y + 1, cell - 2, cell - 2, cell * 0.24); ctx.lineWidth = 3 + pul * 3; ctx.strokeStyle = 'rgba(120,255,160,' + (0.5 + 0.5 * pul) + ')'; ctx.stroke();
+    }
+    fx.draw();
+    const by = H - botInset - 62 * S, bw = (W - 32 - 30) / 4;
+    if (!won) {
+      [['Undo', undo], ['Restart', restart], ['Hint', hint], ['New', () => newGame()]].forEach(([l, f], k) => btn(16 + k * (bw + 10), by, bw, 48 * S, l, f, { size: 16 * S }));
+      if (hints) text('Hints used: ' + hints, W / 2, by - 16 * S, 13 * S, '#7c82ab', 'center', '500');
+    } else {
+      const ph = 168 * S, py = Math.min(gy + N * cell + 26 * S, H - botInset - ph - 10), pw = Math.min(W - 32, 420), px = (W - pw) / 2;
+      rr(px, py, pw, ph, 20); ctx.fillStyle = 'rgba(14,12,40,0.94)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = P.col + 'aa'; ctx.stroke();
+      text('LIGHTS OUT!', W / 2, py + 26 * S, 24 * S, P.col);
+      for (let k = 0; k < 3; k++) text('\u2605', W / 2 + (k - 1) * 38 * S, py + 64 * S, 34 * S * (winT > k * 0.2 ? 1 : 0.01), k < stars ? '#ffd45e' : 'rgba(255,255,255,0.18)');
+      text('Solved in ' + hist.length + ' \u2022 best possible ' + opt, W / 2, py + 96 * S, 14 * S, '#c4c9e8', 'center', '500');
+      btn(px + 14, py + ph - 56 * S, (pw - 38) / 2, 44 * S, 'Next puzzle', () => newGame(), { fill: P.col + '44', stroke: P.col, size: 16 * S });
+      btn(px + 24 + (pw - 38) / 2, py + ph - 56 * S, (pw - 38) / 2, 44 * S, 'Change setup', () => { scr = 'menu'; }, { size: 16 * S });
+    }
+  }
+  return {
+    enter() { scr = 'menu'; held = -1; },
+    update, draw,
+    down(x, y) { if (scr !== 'play' || won) return; const i = cellAt(x, y); if (i >= 0) { held = i; press(i); } },
+    move(x, y) { if (scr === 'play' && held >= 0) held = cellAt(x, y); },
+    up() { held = -1; },
+    back() { if (scr !== 'menu') { scr = 'menu'; return true; } return false; },
+    setSize(n) { if (SIZES.includes(n)) N = n; }, setPat(k) { if (PATS[k]) pat = k; },
+    debug() { return { scr, N, pat, g: g.slice(), opt, moves: hist.length, won, stars, hints, genMs, gx, gy, cell, init: init.slice(), sol: scr === 'play' ? solveMin(g) : null }; },
+    _solveMin: solveMin
+  };
+})();
+
+// ====================== GAME: Blade Spin (endless knife-throwing timing game) ======================
+const BS = (() => {
+  const GAP = 0.30;
+  const angd = (a, b) => { const d = Math.abs(norm(a) - norm(b)); return d > Math.PI ? TAU - d : d; };
+  let st = 'ready', score = 0, best = 0, bestStage = 0, stage = 1, rot = 0, w = 1, base = 1, ptype = 0, pt = 0, dirSign = 1;
+  let stuck = [], flying = [], gems = [], falling = [], need = 5, landed = 0, thrown = 0, shake = 0, kick = 0, overT = 0, trans = 0, lastThrow = 0, newBest = false;
+  let cx = 0, cy = 0, R = 90, startY = 0, speed = 1500, gemsGot = 0;
+  function layout() { cx = W / 2; cy = topInset + Math.max(150 * S, H * 0.30); R = Math.min(W * 0.23, H * 0.16); startY = H - botInset - 70 * S; speed = H * 2.4; }
+  const tipLand = () => cy + R * 0.86;
+
+  function setupStage() {
+    need = Math.min(5 + Math.floor(stage / 2), 11);
+    const pre = stage < 2 ? 0 : Math.min(1 + Math.floor((stage - 2) * 0.8), 6);
+    stuck = []; gems = []; flying = []; landed = 0; thrown = 0; pt = 0;
+    for (let tries = 0; stuck.length < pre && tries < 200; tries++) { const a = rand(0, TAU); if (stuck.every(s => angd(s.rel, a) > GAP * 1.7)) stuck.push({ rel: a }); }
+    const ng = stage < 2 ? 0 : (Math.random() < 0.6 ? 1 : 2);
+    for (let tries = 0; gems.length < ng && tries < 200; tries++) { const a = rand(0, TAU); if (stuck.every(s => angd(s.rel, a) > 0.45) && gems.every(s => angd(s.rel, a) > 0.6)) gems.push({ rel: a }); }
+    base = Math.min(1.1 + stage * 0.12, 2.5); dirSign = Math.random() < 0.5 ? -1 : 1;
+    ptype = stage <= 2 ? 0 : (stage % 5 === 0 ? 3 : irand(0, 3));
+    w = base * dirSign; falling = falling.filter(f => f.life > 0);
+  }
+  function reset() { layout(); score = 0; stage = 1; rot = 0; gemsGot = 0; fx.clear(); falling = []; shake = 0; kick = 0; newBest = false; setupStage(); }
+  function targetW() {
+    if (ptype === 0) return base * dirSign;
+    if (ptype === 1) return base * dirSign * (1 + 0.8 * Math.sin(pt * 1.7));
+    if (ptype === 2) return base * dirSign * ((pt % 2.6) < 1.6 ? 1.35 : 0.12);
+    return base * dirSign * (Math.sin(pt * 1.9) >= 0 ? 1 : -1);
+  }
+  function fail(k, rel) {
+    st = 'over'; overT = 0.8; shake = 16; haptic('bad');
+    falling.push({ x: cx, y: tipLand(), vx: rand(-260, 260) * S, vy: 520 * S, a: 0, va: rand(-9, 9), life: 2 });
+    tone(150, 0.45, 'sawtooth', 0.18, -90); noiseHit(0, 0.15, 0.2, 'bandpass', 2500);
+    fx.burst(cx, cy + R, '#ffe9a8', 22, 300);
+    if (score > best) { best = score; newBest = true; store.set('bs_best', String(best)); }
+    if (stage > bestStage) { bestStage = stage; store.set('bs_stage', String(bestStage)); }
+  }
+  function land() {
+    const rel = norm(Math.PI / 2 - rot);
+    for (const s of stuck) if (angd(s.rel, rel) < GAP) { fail(null, rel); return; }
+    for (let i = gems.length - 1; i >= 0; i--) if (angd(gems[i].rel, rel) < 0.26) {
+      const a = rot + gems[i].rel; fx.burst(cx + Math.cos(a) * R, cy + Math.sin(a) * R, '#ff6b8a', 16, 200); fx.float(cx + Math.cos(a) * R * 1.3, cy + Math.sin(a) * R * 1.3, '+3', '#ff9bb0', 18);
+      gems.splice(i, 1); score += 3; gemsGot++; haptic('select'); tone(900, 0.12, 'triangle', 0.14, 300);
+    }
+    stuck.push({ rel }); score++; landed++; kick = 1;
+    haptic('tick'); tone(190 + landed * 8, 0.06, 'square', 0.1, -60); noiseHit(0, 0.05, 0.1, 'highpass', 1800);
+    fx.burst(cx, cy + R, '#e7c58f', 5, 110);
+    if (landed >= need) clearStage();
+  }
+  function clearStage() {
+    st = 'clear'; trans = 1.1; haptic('win');
+    [523, 659, 784].forEach((f, i) => tone(f, 0.2, 'triangle', 0.14, 0, i * 0.08));
+    fx.burst(cx, cy, '#e7c58f', 40, 340); fx.burst(cx, cy, '#a8743a', 24, 260);
+    for (const s of stuck) falling.push({ x: cx + Math.cos(rot + s.rel) * R * 1.2, y: cy + Math.sin(rot + s.rel) * R * 1.2, vx: Math.cos(rot + s.rel) * 380 * S, vy: Math.sin(rot + s.rel) * 380 * S - 120 * S, a: rot + s.rel - Math.PI / 2, va: rand(-8, 8), life: 1.4 });
+    stuck = []; gems = []; fx.float(cx, cy - R - 24 * S, 'STAGE ' + stage + ' CLEAR', '#ffe9a8', 20);
+  }
+  function update(dt) {
+    layout();
+    if (shake > 0) shake = Math.max(0, shake - 40 * dt);
+    if (kick > 0) kick = Math.max(0, kick - dt * 6);
+    if (overT > 0) overT -= dt;
+    for (const f of falling) { f.x += f.vx * dt; f.y += f.vy * dt; f.vy += 1500 * S * dt; f.a += f.va * dt; f.life -= dt; }
+    falling = falling.filter(f => f.life > 0);
+    if (st === 'ready') { rot += 0.7 * dt; return; }
+    if (st === 'clear') { trans -= dt; if (trans <= 0) { stage++; setupStage(); st = 'play'; } return; }
+    if (st === 'over') return;
+    pt += dt; w += (targetW() - w) * Math.min(1, dt * 7); rot += w * dt;
+    for (let i = flying.length - 1; i >= 0; i--) { flying[i].y -= speed * dt; if (flying[i].y <= tipLand()) { flying.splice(i, 1); land(); if (st !== 'play') break; } }
+  }
+  // ---- drawing
+  function knife(len, wd) {
+    const bl = len * 0.62, hl = len * 0.38;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(wd * 0.5, bl * 0.28); ctx.lineTo(wd * 0.5, bl); ctx.lineTo(-wd * 0.5, bl); ctx.lineTo(-wd * 0.5, bl * 0.28); ctx.closePath();
+    const gr = ctx.createLinearGradient(-wd / 2, 0, wd / 2, 0); gr.addColorStop(0, '#9aa6c0'); gr.addColorStop(0.5, '#f2f6ff'); gr.addColorStop(1, '#b8c2da');
+    ctx.fillStyle = gr; ctx.fill(); ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.stroke();
+    ctx.fillStyle = '#d9a13a'; ctx.fillRect(-wd * 0.62, bl, wd * 1.24, len * 0.06);
+    rr(-wd * 0.34, bl + len * 0.06, wd * 0.68, hl - len * 0.06, wd * 0.25); ctx.fillStyle = '#7a4a2a'; ctx.fill();
+  }
+  function stuckKnife(a) { const KL = R * 0.95, KW = R * 0.17; ctx.save(); ctx.translate(cx, cy); ctx.rotate(a - Math.PI / 2); ctx.translate(0, R * 0.86); knife(KL, KW); ctx.restore(); }
+  function drawLog() {
+    const s = 1 + kick * 0.04; ctx.save(); ctx.translate(cx, cy); ctx.scale(s, s);
+    ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU);
+    const gr = ctx.createRadialGradient(-R * 0.3, -R * 0.3, R * 0.1, 0, 0, R); gr.addColorStop(0, '#d29a5a'); gr.addColorStop(1, '#7c4a24');
+    ctx.fillStyle = gr; ctx.fill(); ctx.lineWidth = R * 0.08; ctx.strokeStyle = '#5a3416'; ctx.stroke();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(70,35,10,0.45)';
+    for (let k = 1; k <= 3; k++) { ctx.beginPath(); ctx.arc(0, 0, R * k * 0.22, 0, TAU); ctx.stroke(); }
+    ctx.restore();
+  }
+  function draw() {
+    bg('#1a0f2a', '#3a1c3c');
+    ctx.save(); if (shake > 0) ctx.translate(rand(-shake, shake) * 0.5, rand(-shake, shake) * 0.5);
+    if (st !== 'clear') {
+      for (const s of stuck) stuckKnife(rot + s.rel);
+      drawLog();
+      for (const gm of gems) { const a = rot + gm.rel; ctx.save(); ctx.translate(cx + Math.cos(a) * (R + 9 * S), cy + Math.sin(a) * (R + 9 * S)); ctx.fillStyle = '#ff4f6e'; ctx.shadowColor = '#ff4f6e'; ctx.shadowBlur = 10; ctx.beginPath(); ctx.arc(0, 0, 9 * S, 0, TAU); ctx.fill(); ctx.shadowBlur = 0; ctx.fillStyle = '#6cd16c'; ctx.fillRect(-1, -13 * S, 3, 6 * S); ctx.restore(); }
+    }
+    for (const f of flying) { ctx.save(); ctx.translate(cx, f.y); knife(R * 0.95, R * 0.17); ctx.restore(); }
+    for (const f of falling) { ctx.save(); ctx.globalAlpha = Math.min(1, f.life * 2); ctx.translate(f.x, f.y); ctx.rotate(f.a); knife(R * 0.95, R * 0.17); ctx.restore(); }
+    fx.draw(); ctx.restore();
+    // HUD
+    const hy = topInset + 24;
+    if (st !== 'ready') { text(String(score), W / 2, topInset + 46 * S, 44 * S, 'rgba(255,255,255,0.9)'); text('Stage ' + stage, W / 2, topInset + 84 * S, 14 * S, '#d8b9e0', 'center', '600'); text('Best ' + Math.max(best, score), W - 20, hy, 14 * S, '#d8b9e0', 'right', '600'); }
+    // remaining knives
+    if (st === 'play' || st === 'over') {
+      const left = need - thrown;
+      for (let i = 0; i < need; i++) {
+        const on = i < left; ctx.fillStyle = on ? '#f2f6ff' : 'rgba(255,255,255,0.15)';
+        rr(18 * S + (i % 6) * 12 * S - 0, H - botInset - 30 * S - Math.floor(i / 6) * 26 * S, 7 * S, 20 * S, 3); ctx.fill();
+      }
+    }
+    if (st === 'ready') {
+      text('BLADE SPIN', W / 2, H * 0.62 - 20 * S, 38 * S, '#fff');
+      text('Tap to throw a knife into the log', W / 2, H * 0.62 + 22 * S, 15 * S, '#e2c9ea', 'center', '500');
+      text('Don\u2019t hit another blade \u2022 grab the apples', W / 2, H * 0.62 + 46 * S, 15 * S, '#e2c9ea', 'center', '500');
+      ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 350) * 0.4; text('TAP TO START', W / 2, H * 0.62 + 96 * S, 22 * S, '#ffd45e'); ctx.globalAlpha = 1;
+      if (best > 0) text('Best: ' + best + ' \u2022 Stage ' + bestStage, W / 2, H * 0.62 + 130 * S, 16 * S, '#b996c4', 'center', '500');
+    }
+    if (st === 'over') {
+      ctx.fillStyle = 'rgba(15,6,20,0.62)'; ctx.fillRect(0, 0, W, H);
+      text('CLANG!', W / 2, H * 0.58 - 40 * S, 36 * S, '#ff6b8a');
+      text(String(score), W / 2, H * 0.58 + 14 * S, 64 * S);
+      text(newBest ? 'New best!' : 'Best: ' + best, W / 2, H * 0.58 + 62 * S, 18 * S, newBest ? '#6dffb0' : '#b996c4');
+      text('Reached stage ' + stage, W / 2, H * 0.58 + 88 * S, 15 * S, '#b996c4', 'center', '500');
+      if (overT <= 0) { ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 350) * 0.4; text('TAP TO RETRY', W / 2, H * 0.58 + 130 * S, 22 * S, '#ffd45e'); ctx.globalAlpha = 1; }
+    }
+  }
+  function throwKnife() {
+    const now = performance.now(); if (now - lastThrow < 90) return; lastThrow = now;
+    if (need - thrown <= 0) return;
+    thrown++; flying.push({ y: startY }); haptic('soft'); tone(600, 0.07, 'triangle', 0.08, -250); noiseHit(0, 0.06, 0.08, 'highpass', 3000);
+  }
+  return {
+    enter() { best = parseInt(store.get('bs_best') || '0', 10) || 0; bestStage = parseInt(store.get('bs_stage') || '0', 10) || 0; st = 'ready'; reset(); },
+    update, draw,
+    down() {
+      if (st === 'ready') { st = 'play'; throwKnife(); }
+      else if (st === 'play') throwKnife();
+      else if (st === 'over' && overT <= 0) { reset(); st = 'play'; }
+    },
+    move() {}, up() {},
+    debug() {
+      const flightT = (startY - tipLand()) / speed;
+      const relNow = norm(Math.PI / 2 - (rot + w * flightT));
+      return { st, score, stage, need, landed, thrown, rot, w, ptype, flying: flying.length, stuck: stuck.map(s => s.rel), gems: gems.length, gemRel: gems.map(g => g.rel), GAP, flightT,
+        safeNow: stuck.every(s => angd(s.rel, relNow) > GAP + 0.06), gemNow: gems.some(g => angd(g.rel, relNow) < 0.2), best, relNow };
+    },
+    _setBase(v) { base = v; }
+  };
+})();
+
 // ====================== Hub & main loop ======================
 const GAMES = [
   { mod: VW, name: 'Void Weaver', tag: 'Drag to dodge asteroids and weave through crystal trails', emoji: '\u{1F680}', grad: ['#3b2a9e', '#0f4a6e'], best: () => 'Best: ' + (store.get('vw_best') || 0) },
@@ -2102,6 +2458,8 @@ const GAMES = [
   { mod: BB, name: 'Block Burst', tag: 'Fit the shapes, clear rows and columns, chain combos', emoji: '\u{1F7E6}', grad: ['#1a5a8e', '#7a2a8e'], best: () => 'Best: ' + (store.get('bb_best') || 0) },
   { mod: HH, name: 'Hue Hunt', tag: 'Colour logic puzzles: number clues, or one per row and column', emoji: '\u{1F3A8}', grad: ['#7a3a9e', '#1a6a5a'], best: () => 'Two modes \u2022 up to 12\u00D712' },
   { mod: UB, name: 'Block Escape', tag: 'Slide the blocks to free the red one through the gap', emoji: '\u{1F6AA}', grad: ['#9e3a4a', '#3a4a9e'], best: () => 'Random puzzles \u2022 5\u00D75 to 8\u00D78 \u2022 3 difficulties' },
+  { mod: GG, name: 'Glow Grid', tag: 'Flip tiles and their neighbours until every light is out', emoji: '\u{1F4A1}', grad: ['#b8742a', '#5a2a9e'], best: () => 'Random puzzles \u2022 3 patterns \u2022 3\u00D73 to 7\u00D77' },
+  { mod: BS, name: 'Blade Spin', tag: 'Time your throws, stick the log, never hit another blade', emoji: '\u{1F5E1}\uFE0F', grad: ['#7a2a4e', '#a8642a'], best: () => 'Best: ' + (store.get('bs_best') || 0) + ' \u2022 Stage ' + (store.get('bs_stage') || 0) },
   { mod: BL, name: 'Beat Lab', tag: 'Rhythm tapping plus music theory, now with an oboe', emoji: '\u{1F3B5}', grad: ['#8e2a4a', '#6a4a1a'], best: () => 'Rhythm \u2022 Note Reader \u2022 Interval Ear' }
 ];
 const hub = $('#hub'), backBtn = $('#back'), muteBtn = $('#mute'), hapBtn = $('#hap');
@@ -2152,7 +2510,7 @@ function frame(ts) {
   cur.update(dt); fx.update(dt); cur.draw();
 }
 resize(); buildHub(); requestAnimationFrame(frame);
-window.__arcade = { enterGame, GAMES, exitGame, voiceOboe, HH, UB };
+window.__arcade = { enterGame, GAMES, exitGame, voiceOboe, HH, UB, GG, BS };
 })();
 </script>
 </body>
