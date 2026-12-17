@@ -542,138 +542,6 @@ const ST = (() => {
   };
 })();
 
-// ====================== GAME 3: Orbit Flip ======================
-const OF = (() => {
-  let st = 'ready', score = 0, best = 0, a = 0, pr = 0, ring = 0, psi = 0, ws = 0.4;
-  let arcs = [], seq = [], segW = 1, star = null, invuln = 0, overTimer = 0, trail = [], shake = 0, genAlpha = 1;
-  let R = [100, 170], cx = 0, cy = 0;
-  const RING_COL = ['#ff4f8b', '#ffa94d'];
-  function layout() { cx = W / 2; cy = H * 0.52; const u = Math.min(W * 0.46, H * 0.3); R = [u * 0.58, u]; }
-  function genPattern() {
-    const N = Math.min(8, 5 + Math.floor(score / 6)); segW = TAU / N;
-    const p = 0.42 + Math.min(0.28, score * 0.012);
-    seq = []; let prev = -1;
-    for (let i = 0; i < N; i++) {
-      let c = -1;
-      if (Math.random() < p) { c = Math.random() < 0.5 ? 0 : 1; if (prev !== -1 && prev !== c) c = -1; }
-      seq.push(c); prev = c;
-    }
-    if (seq[N - 1] !== -1 && seq[0] !== -1 && seq[N - 1] !== seq[0]) seq[0] = -1;
-    if (seq.every(c => c === -1)) seq[0] = irand(0, 1);
-    const m = Math.min(0.26, segW * 0.2); arcs = [];
-    seq.forEach((c, i) => { if (c !== -1) arcs.push({ ring: c, s: i * segW + m, l: segW - 2 * m }); });
-    ws = (Math.random() < 0.5 ? -1 : 1) * (0.35 + Math.min(0.5, score * 0.015));
-    genAlpha = 0;
-  }
-  function newStar() {
-    let k = Math.random() < 0.65 ? 1 - ring : ring, free = [];
-    for (let t2 = 0; t2 < 2; t2++) {
-      free = []; for (let i = 0; i < seq.length; i++) if (seq[i] !== k) free.push(i);
-      if (free.length) break; k = 1 - k;
-    }
-    const i = free.length ? free[irand(0, free.length - 1)] : 0;
-    star = { ring: k, phi: i * segW + segW / 2 };
-  }
-  function reset() {
-    layout(); score = 0; a = 0; ring = 0; pr = R[0]; psi = 0; invuln = 0; trail = []; shake = 0; fx.clear();
-    genPattern(); genAlpha = 1; newStar();
-  }
-  function die() {
-    st = 'over'; overTimer = 0.7; shake = 16; tone(160, 0.5, 'sawtooth', 0.18, -110);
-    fx.burst(cx + Math.cos(a) * pr, cy + Math.sin(a) * pr, '#ffffff', 36, 280);
-    if (score > best) { best = score; store.set('of_best', String(best)); }
-  }
-  function update(dt) {
-    layout();
-    if (shake > 0) shake = Math.max(0, shake - 40 * dt);
-    if (overTimer > 0) overTimer -= dt;
-    if (genAlpha < 1) genAlpha = Math.min(1, genAlpha + dt * 1.6);
-    if (st === 'ready') { a = norm(a + 1.2 * dt); psi += ws * dt; pr += (R[ring] - pr) * Math.min(1, dt * 14); return; }
-    if (st !== 'play') return;
-    const omega = 2.0 + Math.min(1.6, score * 0.06);
-    a = norm(a + omega * dt); psi += ws * dt;
-    pr += (R[ring] - pr) * Math.min(1, dt * 14);
-    if (invuln > 0) invuln -= dt;
-    trail.push({ x: cx + Math.cos(a) * pr, y: cy + Math.sin(a) * pr }); if (trail.length > 14) trail.shift();
-    if (invuln <= 0 && genAlpha >= 1) {
-      for (const r of arcs) {
-        if (Math.abs(pr - R[r.ring]) < 12 * S) {
-          const rel = norm(a - psi - r.s);
-          if (rel > 0.02 && rel < r.l - 0.02) { die(); return; }
-        }
-      }
-    }
-    if (star) {
-      const d = Math.abs(norm(a - (psi + star.phi) + Math.PI) - Math.PI);
-      if (d < 0.22 && Math.abs(pr - R[star.ring]) < 22 * S) {
-        score++; tone(600 + Math.min(score, 20) * 25, 0.15, 'triangle', 0.16);
-        fx.burst(cx + Math.cos(psi + star.phi) * R[star.ring], cy + Math.sin(psi + star.phi) * R[star.ring], '#ffe27a', 12, 150);
-        if (score % 4 === 0) { genPattern(); invuln = 1.3; fx.float(cx, cy - R[1] - 36 * S, 'NEW PATTERN', '#ffe27a', 16); }
-        newStar();
-      }
-    }
-  }
-  function draw() {
-    bg('#06081a', '#0d1b3a');
-    ctx.save();
-    if (shake > 0) ctx.translate(rand(-shake, shake) * 0.5, rand(-shake, shake) * 0.5);
-    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    for (let k = 0; k < 2; k++) { ctx.beginPath(); ctx.arc(cx, cy, R[k], 0, TAU); ctx.stroke(); }
-    ctx.lineWidth = 14 * S; ctx.lineCap = 'butt'; ctx.globalAlpha = genAlpha;
-    for (const r of arcs) {
-      ctx.strokeStyle = RING_COL[r.ring]; ctx.shadowColor = RING_COL[r.ring]; ctx.shadowBlur = 10;
-      ctx.beginPath(); ctx.arc(cx, cy, R[r.ring], psi + r.s, psi + r.s + r.l); ctx.stroke();
-    }
-    ctx.shadowBlur = 0; ctx.globalAlpha = 1;
-    if (star) {
-      const sx = cx + Math.cos(psi + star.phi) * R[star.ring], sy = cy + Math.sin(psi + star.phi) * R[star.ring];
-      ctx.save(); ctx.translate(sx, sy); ctx.rotate(performance.now() / 600);
-      ctx.shadowColor = '#ffe27a'; ctx.shadowBlur = 14; ctx.fillStyle = '#ffe27a';
-      ctx.beginPath();
-      for (let i = 0; i < 10; i++) { const rad = (i % 2 ? 5 : 11) * S, an = i * Math.PI / 5; ctx.lineTo(Math.cos(an) * rad, Math.sin(an) * rad); }
-      ctx.closePath(); ctx.fill(); ctx.restore();
-    }
-    if (st !== 'over') {
-      for (let i = 0; i < trail.length; i++) { ctx.globalAlpha = i / trail.length * 0.4; ctx.fillStyle = '#9fe8ff'; ctx.beginPath(); ctx.arc(trail[i].x, trail[i].y, 5 * S * (i / trail.length), 0, TAU); ctx.fill(); }
-      ctx.globalAlpha = 1;
-      const blink = invuln > 0 && Math.floor(invuln * 12) % 2 === 0;
-      if (!blink) {
-        ctx.shadowColor = '#6ae8ff'; ctx.shadowBlur = 16; ctx.fillStyle = '#ffffff';
-        ctx.beginPath(); ctx.arc(cx + Math.cos(a) * pr, cy + Math.sin(a) * pr, 7 * S, 0, TAU); ctx.fill(); ctx.shadowBlur = 0;
-      }
-    }
-    fx.draw(); ctx.restore();
-    if (st === 'play') text(String(score), cx, cy, 64 * S, 'rgba(255,255,255,0.85)');
-    const hy = topInset + 24;
-    if (st !== 'ready') text('Best ' + best, W - 20, hy, 14 * S, '#b9bfe0', 'right', '600');
-    if (st === 'ready') {
-      text('ORBIT FLIP', W / 2, H * 0.14, 38 * S, '#ffffff');
-      text('Tap to hop between the two rings', W / 2, H * 0.86 - 50 * S, 15 * S, '#c4c9e8', 'center', '500');
-      text('Grab stars \u2022 slip past the glowing arcs', W / 2, H * 0.86 - 26 * S, 15 * S, '#c4c9e8', 'center', '500');
-      ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 350) * 0.4; text('TAP TO START', W / 2, H * 0.86 + 12 * S, 22 * S, '#6ae8ff'); ctx.globalAlpha = 1;
-      if (best > 0) text('Best: ' + best, W / 2, H * 0.86 + 42 * S, 16 * S, '#9aa0c8', 'center', '500');
-    }
-    if (st === 'over') {
-      ctx.fillStyle = 'rgba(5,6,15,0.6)'; ctx.fillRect(0, 0, W, H);
-      text('CRASHED', W / 2, H * 0.34, 36 * S, '#ff4f8b');
-      text(String(score), W / 2, H * 0.46, 64 * S);
-      const nb = score >= best && best > 0;
-      text(nb ? 'New best!' : 'Best: ' + best, W / 2, H * 0.54, 18 * S, nb ? '#6dffb0' : '#9aa0c8');
-      if (overTimer <= 0) { ctx.globalAlpha = 0.6 + Math.sin(performance.now() / 350) * 0.4; text('TAP TO RETRY', W / 2, H * 0.72, 22 * S, '#6ae8ff'); ctx.globalAlpha = 1; }
-    }
-  }
-  return {
-    enter() { best = parseInt(store.get('of_best') || '0', 10) || 0; st = 'ready'; layout(); reset(); },
-    update, draw,
-    down() {
-      if (st === 'ready') { st = 'play'; tone(330, 0.1, 'triangle', 0.12); }
-      else if (st === 'play') { ring = 1 - ring; tone(ring ? 420 : 320, 0.07, 'sine', 0.1); }
-      else if (st === 'over' && overTimer <= 0) { reset(); st = 'play'; }
-    },
-    move() {}, up() {}
-  };
-})();
-
 // ====================== GAME 4: Beat Lab (rhythm + theory) ======================
 const BL = (() => {
   const LANE_COL = ['#ff5a7a', '#ffb36b', '#6ae8ff', '#b58bff'];
@@ -1846,7 +1714,7 @@ const UB = (() => {
   let size = clamp(parseInt(store.get('ub_size') || '6', 10) || 6, 5, 8);
   let diff = DIFFS.includes(store.get('ub_diff')) ? store.get('ub_diff') : 'Medium';
   let solvedN = parseInt(store.get('ub_solved') || '0', 10) || 0;
-  let scr = 'menu', pz = null, pcs = [], initPos = [], moves = 0, hints = 0, undo = [], won = false, exiting = false, winT = 0, stars = 0;
+  let scr = 'menu', pz = null, pcs = [], initPos = [], moves = 0, hints = 0, undo = [], won = false, exiting = false, winT = 0, stars = 0, pzBest = 0, counted = false;
   let drag = null, hint = null, cell = 40, bx = 0, by = 0, genMs = 0, token = 0;
 
   const isH = p => p.dir === 'h';
@@ -1866,7 +1734,7 @@ const UB = (() => {
 
   function newGame() {
     initAudio(); const my = ++token;
-    scr = 'loading'; won = false; exiting = false; drag = null; hint = null; fx.clear();
+    scr = 'loading'; won = false; exiting = false; pzBest = 0; counted = false; drag = null; hint = null; fx.clear();
     setTimeout(() => {
       if (my !== token) return;
       const seed = 1 + Math.floor(Math.random() * 999999), t0 = performance.now();
@@ -1890,6 +1758,7 @@ const UB = (() => {
     if (won || exiting || (!undo.length && moves === 0)) return;
     resetPos(initPos); moves = 0; undo = []; hint = null; haptic('select'); tone(200, 0.1, 'sine', 0.08, -60);
   }
+  function tryAgain() { resetPos(initPos); moves = 0; undo = []; hint = null; hints = 0; won = false; exiting = false; winT = 0; drag = null; fx.clear(); haptic('select'); tone(300, 0.1, 'sine', 0.1, 120); }
   function doHint() {
     if (won || exiting) return;
     const r = ubSolve(size, asSolver(), pz.exit, 200000);
@@ -1901,7 +1770,8 @@ const UB = (() => {
   function startWin() {
     won = true; exiting = true; hint = null; haptic('win');
     stars = moves <= pz.par ? 3 : moves <= Math.ceil(pz.par * 1.5) ? 2 : 1;
-    solvedN++; store.set('ub_solved', String(solvedN));
+    if (!pzBest || moves < pzBest) pzBest = moves;
+    if (!counted) { counted = true; solvedN++; store.set('ub_solved', String(solvedN)); }
     [0, 4, 7, 12, 16, 19].forEach((q, k) => tone(mf(66 + q), 0.3, 'triangle', 0.16, 0, (actx ? actx.currentTime : 0) + k * 0.09));
   }
 
@@ -2037,15 +1907,17 @@ const UB = (() => {
         btn(16 + k * (bw + 10), byy, bw, bh, l, [doUndo, doRestart, doHint, () => newGame()][k], { size: 15 * S, fill: dim ? 'rgba(255,255,255,0.03)' : 'rgba(255,255,255,0.09)', color: dim ? '#6f7596' : '#ffffff' });
       });
     } else if (winT > 0.35) {
-      const ph = 236 * S, pyy = H - botInset - ph - 10;
+      const ph = 262 * S, pyy = H - botInset - ph - 10;
       rr(14, pyy, W - 28, ph, 22); ctx.fillStyle = 'rgba(10,10,32,0.95)'; ctx.fill();
       ctx.strokeStyle = 'rgba(109,255,176,0.55)'; ctx.lineWidth = 2; ctx.stroke();
       text('ESCAPED!', W / 2, pyy + 36 * S, 34 * S, '#6dffb0');
       text('★'.repeat(stars) + '☆'.repeat(3 - stars), W / 2, pyy + 76 * S, 34 * S, '#ffe27a');
       text(moves + ' moves • par ' + pz.par + (hints ? ' • ' + hints + (hints === 1 ? ' hint' : ' hints') : ''), W / 2, pyy + 110 * S, 15 * S, '#c4c9e8', 'center', '600');
-      const w = Math.min(W - 60, 300), x = (W - w) / 2, y = pyy + 128 * S;
+      text('Best on this puzzle: ' + pzBest + (pzBest <= pz.par ? ' \u2713 par' : ''), W / 2, pyy + 132 * S, 14 * S, '#9fe8c4', 'center', '600');
+      const w = Math.min(W - 60, 300), x = (W - w) / 2, y = pyy + 152 * S, hw = (w - 10) / 2;
       btn(x, y, w, 50 * S, 'Next puzzle', () => newGame(), { size: 19 * S, fill: 'rgba(109,255,176,0.2)', stroke: '#6dffb0' });
-      btn(x, y + 58 * S, w, 44 * S, 'Change size', () => { scr = 'menu'; }, { size: 16 * S });
+      btn(x, y + 58 * S, hw, 44 * S, 'Try again', tryAgain, { size: 16 * S, fill: 'rgba(255,226,122,0.15)', stroke: '#ffe27a' });
+      btn(x + hw + 10, y + 58 * S, hw, 44 * S, 'Change size', () => { scr = 'menu'; }, { size: 16 * S });
     }
   }
 
@@ -2107,7 +1979,7 @@ const GG = (() => {
   if (!SIZES.includes(N)) N = 5;
   if (!(pat >= 0 && pat < PATS.length)) pat = 0;
   let scr = 'menu', g = [], disp = [], pop = [], init = [], hist = [], opt = 0, hints = 0, hintCell = -1, hintT = 0;
-  let won = false, winT = 0, stars = 0, cell = 60, gx = 0, gy = 0, genMs = 0, held = -1, solvedN = parseInt(store.get('gg_solved') || '0', 10) || 0;
+  let counted = false, won = false, winT = 0, stars = 0, pzBest = 0, cell = 60, gx = 0, gy = 0, genMs = 0, held = -1, solvedN = parseInt(store.get('gg_solved') || '0', 10) || 0;
   const bestKey = () => 'gg_b' + N + '_' + pat;
 
   function effects(i) {
@@ -2162,7 +2034,7 @@ const GG = (() => {
     if (!best) { const grid = new Array(n).fill(0); applyAll([0], grid); best = { grid, sol: solveMin(grid) || [0] }; }
     g = best.grid.slice(); init = best.grid.slice(); opt = best.sol.length;
     disp = g.map(v => v); pop = new Array(n).fill(0);
-    hist = []; hints = 0; hintCell = -1; won = false; winT = 0; stars = 0; held = -1; scr = 'play';
+    hist = []; hints = 0; hintCell = -1; won = false; winT = 0; stars = 0; pzBest = 0; counted = false; held = -1; scr = 'play';
     genMs = performance.now() - t0; layout();
   }
   function layout() {
@@ -2172,11 +2044,11 @@ const GG = (() => {
   }
   function check() {
     if (g.every(v => !v)) {
-      won = true; winT = 0; const m = hist.length;
+      won = true; winT = 0; const m = hist.length; if (!pzBest || m < pzBest) pzBest = m;
       stars = m <= opt ? 3 : m <= opt + Math.ceil(opt * 0.5) ? 2 : 1;
       const k = bestKey(), prev = parseInt(store.get(k) || '0', 10);
       if (!prev || m < prev) store.set(k, String(m));
-      solvedN++; store.set('gg_solved', String(solvedN));
+      if (m === pzBest && !counted) { counted = true; solvedN++; store.set('gg_solved', String(solvedN)); }
       haptic('win'); [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.25, 'triangle', 0.15, 0, i * 0.09));
       for (let i = 0; i < 4; i++) fx.burst(W * (0.2 + 0.2 * i), gy + N * cell / 2, PATS[pat].col, 14, 220);
     }
@@ -2188,6 +2060,7 @@ const GG = (() => {
     haptic('select'); tone(300 + (N * N - lit) * 14, 0.09, 'sine', 0.11);
     check();
   }
+  function tryAgain() { g = init.slice(); hist = []; won = false; winT = 0; stars = 0; hintCell = -1; hints = 0; pop.fill(0); fx.clear(); haptic('select'); tone(300, 0.1, 'sine', 0.1, 120); }
   function undo() { if (won || !hist.length) return; flip(hist.pop()); haptic('tick'); tone(240, 0.06, 'sine', 0.08); }
   function restart() { g = init.slice(); hist = []; won = false; hintCell = -1; pop.fill(0); haptic('soft'); }
   function hint() {
@@ -2279,13 +2152,16 @@ const GG = (() => {
       [['Undo', undo], ['Restart', restart], ['Hint', hint], ['New', () => newGame()]].forEach(([l, f], k) => btn(16 + k * (bw + 10), by, bw, 48 * S, l, f, { size: 16 * S }));
       if (hints) text('Hints used: ' + hints, W / 2, by - 16 * S, 13 * S, '#7c82ab', 'center', '500');
     } else {
-      const ph = 168 * S, py = Math.min(gy + N * cell + 26 * S, H - botInset - ph - 10), pw = Math.min(W - 32, 420), px = (W - pw) / 2;
+      const ph = 196 * S, py = Math.min(gy + N * cell + 26 * S, H - botInset - ph - 10), pw = Math.min(W - 32, 420), px = (W - pw) / 2;
       rr(px, py, pw, ph, 20); ctx.fillStyle = 'rgba(14,12,40,0.94)'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = P.col + 'aa'; ctx.stroke();
       text('LIGHTS OUT!', W / 2, py + 26 * S, 24 * S, P.col);
       for (let k = 0; k < 3; k++) text('\u2605', W / 2 + (k - 1) * 38 * S, py + 64 * S, 34 * S * (winT > k * 0.2 ? 1 : 0.01), k < stars ? '#ffd45e' : 'rgba(255,255,255,0.18)');
       text('Solved in ' + hist.length + ' \u2022 best possible ' + opt, W / 2, py + 96 * S, 14 * S, '#c4c9e8', 'center', '500');
-      btn(px + 14, py + ph - 56 * S, (pw - 38) / 2, 44 * S, 'Next puzzle', () => newGame(), { fill: P.col + '44', stroke: P.col, size: 16 * S });
-      btn(px + 24 + (pw - 38) / 2, py + ph - 56 * S, (pw - 38) / 2, 44 * S, 'Change setup', () => { scr = 'menu'; }, { size: 16 * S });
+      text('Best on this puzzle: ' + pzBest + (pzBest <= opt ? ' \u2713 perfect' : ''), W / 2, py + 118 * S, 14 * S, '#9fe8c4', 'center', '600');
+      const bw3 = (pw - 28 - 16) / 3, by3 = py + ph - 56 * S;
+      btn(px + 14, by3, bw3, 44 * S, 'Try again', tryAgain, { fill: 'rgba(255,226,122,0.15)', stroke: '#ffe27a', size: 14 * S });
+      btn(px + 22 + bw3, by3, bw3, 44 * S, 'Next puzzle', () => newGame(), { fill: P.col + '44', stroke: P.col, size: 14 * S });
+      btn(px + 30 + 2 * bw3, by3, bw3, 44 * S, 'Setup', () => { scr = 'menu'; }, { size: 14 * S });
     }
   }
   return {
@@ -2450,11 +2326,163 @@ const BS = (() => {
   };
 })();
 
+// ====================== GAME: Tile Merge (swipe-and-merge number puzzle) ======================
+const TM = (() => {
+  const SIZES = [3, 4, 5], SIZE_NAME = { 3: 'Tough', 4: 'Classic', 5: 'Relaxed' };
+  const PAL = ['#3b4a8a', '#4a5fb0', '#2f8fc4', '#25a58f', '#4dbb5a', '#a6c23a', '#d9ae2a', '#f0922b', '#ee5a3c', '#e03a74', '#b23ae0', '#7a4af0'];
+  const ANIM = 0.12;
+  let N = parseInt(store.get('tm_size') || '4', 10); if (!SIZES.includes(N)) N = 4;
+  let scr = 'menu', tiles = [], score = 0, best = 0, over = false, anim = 0, uid = 0, undoStack = [], undosLeft = 3, maxTile = 0;
+  let sx0 = 0, sy0 = 0, fired = false, tracking = false, overT = 0, nudge = null, bx = 0, by = 0, cell = 80;
+  const bestKey = () => 'tm_best' + N;
+
+  function mk(v, r, c) { return { id: uid++, v, r, c, x: c, y: r, sx: c, sy: r, tr: r, tc: c, s: 1, pop: 0, delay: 0, into: null, merged: false }; }
+  function spawn(delayed) {
+    const occ = new Set(tiles.filter(t => !t.into).map(t => t.tr * N + t.tc)), free = [];
+    for (let i = 0; i < N * N; i++) if (!occ.has(i)) free.push(i);
+    if (!free.length) return;
+    const i = free[irand(0, free.length - 1)], t = mk(Math.random() < 0.9 ? 2 : 4, (i / N) | 0, i % N);
+    if (delayed) { t.s = 0; t.delay = ANIM; } tiles.push(t);
+  }
+  function newGame() {
+    tiles = []; score = 0; over = false; anim = 0; undoStack = []; undosLeft = 3; maxTile = 0; best = parseInt(store.get(bestKey()) || '0', 10) || 0;
+    spawn(false); spawn(false); scr = 'play'; fx.clear(); layout();
+  }
+  function layout() {
+    const top = topInset + 150 * S, avail = H - top - botInset - 120 * S;
+    const side = Math.max(120, Math.min(W - 28, avail, 520 * S)); cell = side / N; bx = Math.round((W - side) / 2); by = Math.round(top);
+  }
+  function finish() {
+    for (const t of tiles) { t.r = t.tr; t.c = t.tc; t.x = t.c; t.y = t.r; }
+    for (const t of tiles) if (t.merged) {
+      t.v *= 2; t.merged = false; t.pop = 1;
+      if (t.v > maxTile) { maxTile = t.v; if (t.v >= 128) { fx.float(bx + (t.c + 0.5) * cell, by + (t.r + 0.5) * cell - cell * 0.4, t.v + '!', '#ffe27a', 22); haptic('win'); tone(660 + Math.log2(t.v) * 30, 0.25, 'triangle', 0.15); } }
+    }
+    tiles = tiles.filter(t => !t.into); anim = 0;
+    if (score > best) { best = score; store.set(bestKey(), String(best)); }
+    if (!canMove()) { over = true; overT = 0.7; haptic('bad'); tone(180, 0.5, 'sawtooth', 0.15, -100); }
+  }
+  function grid() { const g = new Array(N * N).fill(0); for (const t of tiles) if (!t.into) g[t.tr * N + t.tc] = t.v; return g; }
+  function canMove() {
+    const g = grid(); if (g.includes(0)) return true;
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) { const v = g[r * N + c]; if ((c + 1 < N && g[r * N + c + 1] === v) || (r + 1 < N && g[(r + 1) * N + c] === v)) return true; }
+    return false;
+  }
+  // dir: 0 left, 1 right, 2 up, 3 down
+  function move(dir) {
+    if (over || scr !== 'play') return false;
+    if (anim > 0) finish(); if (over) return false;
+    const snap = { tiles: tiles.map(t => ({ v: t.v, r: t.r, c: t.c })), score };
+    let gain = 0, moved = false, merges = 0;
+    for (let i = 0; i < N; i++) {
+      const line = tiles.filter(t => (dir < 2 ? t.r === i : t.c === i)).sort((a, b) => {
+        const ka = dir === 0 ? a.c : dir === 1 ? -a.c : dir === 2 ? a.r : -a.r, kb = dir === 0 ? b.c : dir === 1 ? -b.c : dir === 2 ? b.r : -b.r; return ka - kb;
+      });
+      let k = 0, prev = null;
+      for (const t of line) {
+        let tr, tc;
+        if (prev && prev.v === t.v && !prev.merged) { t.into = prev; prev.merged = true; gain += prev.v * 2; merges++; tr = prev.tr; tc = prev.tc; }
+        else { const p = dir === 1 || dir === 3 ? N - 1 - k : k; tr = dir < 2 ? i : p; tc = dir < 2 ? p : i; prev = t; k++; }
+        t.tr = tr; t.tc = tc; if (tr !== t.r || tc !== t.c) moved = true;
+      }
+    }
+    if (!moved) { haptic('soft'); nudge = { dir, t: 0.12 }; return false; }
+    undoStack.push(snap); if (undoStack.length > 10) undoStack.shift();
+    score += gain; for (const t of tiles) { t.sx = t.x; t.sy = t.y; }
+    spawn(true); anim = ANIM;
+    if (merges) { haptic('select'); tone(380 + Math.min(merges, 4) * 70, 0.1, 'triangle', 0.12); } else { haptic('tick'); tone(260, 0.04, 'sine', 0.07); }
+    return true;
+  }
+  function undo() {
+    if (!undoStack.length || undosLeft <= 0 || scr !== 'play') return;
+    if (anim > 0) finish();
+    const s = undoStack.pop(); undosLeft--; tiles = s.tiles.map(t => mk(t.v, t.r, t.c)); score = s.score; over = false; maxTile = Math.max(0, ...tiles.map(t => t.v));
+    haptic('soft'); tone(240, 0.07, 'sine', 0.09);
+  }
+  function update(dt) {
+    if (scr !== 'play') return;
+    layout();
+    if (overT > 0) overT -= dt;
+    if (nudge) { nudge.t -= dt; if (nudge.t <= 0) nudge = null; }
+    if (anim > 0) {
+      anim -= dt; const p = Math.min(1, 1 - Math.max(anim, 0) / ANIM), e = p * (2 - p);
+      for (const t of tiles) { t.x = t.sx + (t.tc - t.sx) * e; t.y = t.sy + (t.tr - t.sy) * e; }
+      if (anim <= 0) finish();
+    }
+    for (const t of tiles) { if (t.pop > 0) t.pop = Math.max(0, t.pop - dt * 5); if (t.delay > 0) t.delay -= dt; else if (t.s < 1) t.s = Math.min(1, t.s + dt * 8); }
+  }
+  function tileColor(v) { return PAL[clamp(Math.round(Math.log2(v)) - 1, 0, PAL.length - 1)]; }
+  function drawTile(t) {
+    const sc = t.s * (1 + 0.14 * Math.sin(t.pop * Math.PI)); if (sc <= 0.01) return;
+    let ox = 0, oy = 0; if (nudge) { const k = Math.sin(nudge.t / 0.12 * Math.PI) * 6 * S; ox = nudge.dir === 0 ? -k : nudge.dir === 1 ? k : 0; oy = nudge.dir === 2 ? -k : nudge.dir === 3 ? k : 0; }
+    const cxx = bx + (t.x + 0.5) * cell + ox, cyy = by + (t.y + 0.5) * cell + oy, s = cell * 0.9 * sc, col = tileColor(t.v);
+    rr(cxx - s / 2, cyy - s / 2, s, s, s * 0.18); ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = t.v >= 128 ? 14 : 0; ctx.fill(); ctx.shadowBlur = 0;
+    rr(cxx - s * 0.4, cyy - s * 0.45, s * 0.8, s * 0.28, s * 0.12); ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.fill();
+    const d = String(t.v).length; text(String(t.v), cxx, cyy + 1, cell * (d <= 2 ? 0.4 : d === 3 ? 0.32 : d === 4 ? 0.26 : 0.21) * sc, '#fff');
+  }
+  function drawMenu() {
+    bg('#0c1230', '#1d1546');
+    text('TILE MERGE', W / 2, topInset + 80, 38 * S, '#fff');
+    text('Swipe to slide every tile.', W / 2, topInset + 80 + 36 * S, 14 * S, '#c4c9e8', 'center', '500');
+    text('Matching numbers merge into one.', W / 2, topInset + 80 + 56 * S, 14 * S, '#c4c9e8', 'center', '500');
+    let y = topInset + 190 * S; text('BOARD', W / 2, y, 13 * S, '#9aa0c8', 'center', '600'); y += 22 * S;
+    const bw = Math.min(104 * S, (W - 40) / 3 - 8); let x = (W - (3 * bw + 16)) / 2;
+    for (const n of SIZES) {
+      const on = n === N; btn(x, y, bw, 70 * S, '', () => { N = n; store.set('tm_size', String(N)); haptic('tick'); }, { fill: on ? 'rgba(122,74,240,0.35)' : undefined, stroke: on ? '#b58bff' : undefined });
+      text(n + '\u00D7' + n, x + bw / 2, y + 26 * S, 20 * S, on ? '#fff' : '#b9bfe0'); text(SIZE_NAME[n], x + bw / 2, y + 52 * S, 12 * S, '#9aa0c8', 'center', '500'); x += bw + 8;
+    }
+    y += 104 * S; btn(W / 2 - 110 * S, y, 220 * S, 58 * S, 'PLAY', () => { haptic('select'); newGame(); }, { fill: 'rgba(122,74,240,0.4)', stroke: '#b58bff', size: 24 * S, r: 18 });
+    const b = parseInt(store.get(bestKey()) || '0', 10) || 0;
+    text(b ? 'Best on ' + N + '\u00D7' + N + ': ' + b : 'No score on this board yet', W / 2, y + 90 * S, 15 * S, '#9aa0c8', 'center', '500');
+  }
+  function draw() {
+    if (scr === 'menu') { drawMenu(); return; }
+    bg('#0c1230', '#1d1546');
+    const bwid = Math.min(120 * S, W * 0.3), hy = topInset + 52 * S;
+    [['SCORE', score, W / 2 - bwid - 8], ['BEST', Math.max(best, score), W / 2 + 8]].forEach(([l, v, x]) => {
+      rr(x, hy, bwid, 62 * S, 14); ctx.fillStyle = 'rgba(255,255,255,0.07)'; ctx.fill();
+      text(l, x + bwid / 2, hy + 16 * S, 11 * S, '#9aa0c8', 'center', '600'); text(String(v), x + bwid / 2, hy + 42 * S, 24 * S, '#fff');
+    });
+    text(N + '\u00D7' + N + ' \u00B7 ' + SIZE_NAME[N], W / 2, topInset + 34, 14 * S, '#b9bfe0', 'center', '600');
+    rr(bx - 8, by - 8, cell * N + 16, cell * N + 16, 16); ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fill();
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) { rr(bx + c * cell + cell * 0.05, by + r * cell + cell * 0.05, cell * 0.9, cell * 0.9, cell * 0.16); ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fill(); }
+    tiles.filter(t => t.into).forEach(drawTile); tiles.filter(t => !t.into).forEach(drawTile);
+    fx.draw();
+    const bY = H - botInset - 62 * S, w2 = Math.min(150 * S, (W - 48) / 2);
+    btn(W / 2 - w2 - 8, bY, w2, 48 * S, 'Undo (' + undosLeft + ')', undo, { size: 16 * S, color: undoStack.length && undosLeft ? '#fff' : '#6f7596' });
+    btn(W / 2 + 8, bY, w2, 48 * S, 'New game', () => { newGame(); }, { size: 16 * S });
+    if (over && overT <= 0) {
+      ctx.fillStyle = 'rgba(8,8,28,0.97)'; rr(bx - 8, by - 8, cell * N + 16, cell * N + 16, 16); ctx.fill();
+      const mid = by + cell * N / 2;
+      text('NO MOVES LEFT', W / 2, mid - 70 * S, 28 * S, '#ff6b8a'); text(String(score), W / 2, mid - 20 * S, 52 * S);
+      text(score >= best && score > 0 ? 'New best!' : 'Best: ' + best, W / 2, mid + 24 * S, 16 * S, score >= best ? '#6dffb0' : '#9aa0c8');
+      const bw = Math.min(W - 80, 240);
+      btn(W / 2 - bw / 2, mid + 48 * S, bw, 46 * S, 'Play again', () => newGame(), { size: 18 * S, fill: 'rgba(122,74,240,0.4)', stroke: '#b58bff' });
+      btn(W / 2 - bw / 2, mid + 100 * S, bw, 40 * S, 'Change board', () => { scr = 'menu'; }, { size: 15 * S });
+    }
+  }
+  return {
+    enter() { scr = 'menu'; tracking = false; },
+    update, draw,
+    down(x, y) { if (scr === 'play' && !over) { tracking = true; fired = false; sx0 = x; sy0 = y; } },
+    move(x, y) {
+      if (!tracking || fired) return; const dx = x - sx0, dy = y - sy0;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 22) return;
+      fired = true; move(Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 0 : 1) : (dy < 0 ? 2 : 3));
+    },
+    up() { tracking = false; },
+    back() { if (scr !== 'menu') { scr = 'menu'; return true; } return false; },
+    setSize(n) { if (SIZES.includes(n)) N = n; },
+    debug() { return { scr, N, score, best, over, anim, undosLeft, grid: grid(), tiles: tiles.length, maxTile }; },
+    _move: move, _finish() { if (anim > 0) finish(); }, _new: newGame
+  };
+})();
+
 // ====================== Hub & main loop ======================
 const GAMES = [
   { mod: VW, name: 'Void Weaver', tag: 'Drag to dodge asteroids and weave through crystal trails', emoji: '\u{1F680}', grad: ['#3b2a9e', '#0f4a6e'], best: () => 'Best: ' + (store.get('vw_best') || 0) },
   { mod: ST, name: 'Stack Tower', tag: 'Time your tap, stack the blocks, build it sky-high', emoji: '\u{1F9F1}', grad: ['#a8325e', '#5a2a8e'], best: () => 'Best: ' + (store.get('st_best') || 0) },
-  { mod: OF, name: 'Orbit Flip', tag: 'Hop between rings, grab stars, slip past the arcs', emoji: '\u{1F300}', grad: ['#1a6a7a', '#2a2a8e'], best: () => 'Best: ' + (store.get('of_best') || 0) },
+  { mod: TM, name: 'Tile Merge', tag: 'Swipe to slide tiles, merge matching numbers, chase a high score', emoji: '\u{1F9E9}', grad: ['#4a3aae', '#1a6a8e'], best: () => 'Best: ' + (store.get('tm_best4') || 0) + ' \u2022 3\u00D73, 4\u00D74, 5\u00D75' },
   { mod: BB, name: 'Block Burst', tag: 'Fit the shapes, clear rows and columns, chain combos', emoji: '\u{1F7E6}', grad: ['#1a5a8e', '#7a2a8e'], best: () => 'Best: ' + (store.get('bb_best') || 0) },
   { mod: HH, name: 'Hue Hunt', tag: 'Colour logic puzzles: number clues, or one per row and column', emoji: '\u{1F3A8}', grad: ['#7a3a9e', '#1a6a5a'], best: () => 'Two modes \u2022 up to 12\u00D712' },
   { mod: UB, name: 'Block Escape', tag: 'Slide the blocks to free the red one through the gap', emoji: '\u{1F6AA}', grad: ['#9e3a4a', '#3a4a9e'], best: () => 'Random puzzles \u2022 5\u00D75 to 8\u00D78 \u2022 3 difficulties' },
@@ -2510,7 +2538,7 @@ function frame(ts) {
   cur.update(dt); fx.update(dt); cur.draw();
 }
 resize(); buildHub(); requestAnimationFrame(frame);
-window.__arcade = { enterGame, GAMES, exitGame, voiceOboe, HH, UB, GG, BS };
+window.__arcade = { enterGame, GAMES, exitGame, voiceOboe, HH, UB, GG, BS, TM };
 })();
 </script>
 </body>
